@@ -6,7 +6,7 @@ live alerting.
 Three parts live here:
 
 1. **Standalone scripts** — quick Alpaca paper-trading utilities.
-   - `buy_tsla.py` — submit a market-on-open buy order for TSLA.
+   - `buy_stock_at_market.py` — submit a market-on-open buy order for a given symbol + qty (CLI args or interactive prompts).
    - `get_positions.py` — list current open positions.
 2. **v1 — Weekly analysis MCP server (`mcp_server/`)** — exposes data,
    analysis, and report tools to Claude Desktop. Generates a markdown
@@ -86,7 +86,7 @@ only needed for ad-hoc terminal invocations.
 ## Running the standalone scripts
 
 ```bash
-python3 buy_tsla.py
+python3 buy_stock_at_market.py
 python3 get_positions.py
 ```
 
@@ -273,7 +273,7 @@ Once the server is registered, paste any of these.
 
 ```
 trading_bot/
-├── buy_tsla.py
+├── buy_stock_at_market.py
 ├── get_positions.py
 ├── DESIGN.md                # v1 design
 ├── DESIGN3.md               # v2 design
