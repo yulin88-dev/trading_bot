@@ -6,10 +6,15 @@ current market price (only valid during trading hours).
 Use --at-open to submit a market-on-open (OPG) order instead, which Alpaca
 only accepts between 7:00pm and 9:28am EST (i.e., before the next open).
 
+Before the order is sent, the script fetches the current price, prints
+an order preview (including the estimated total market value), and asks
+for confirmation. Pass --yes / -y to skip the confirmation step.
+
 Usage:
     python3 buy_stock_at_market.py TSLA 5                   # DAY market order now
     python3 buy_stock_at_market.py --symbol TSLA --qty 5
     python3 buy_stock_at_market.py --at-open TSLA 5         # queue for next open
+    python3 buy_stock_at_market.py -y TSLA 5                # skip confirm prompt
     python3 buy_stock_at_market.py                          # interactive prompts
 
 Env vars required: ALPACA_API_KEY, ALPACA_SECRET_KEY (paper account).
@@ -36,7 +41,7 @@ def _prompt(label: str, default: str | None = None) -> str:
             return default
 
 
-def _parse_args(argv: list[str]) -> tuple[str, int, bool]:
+def _parse_args(argv: list[str]) -> tuple[str, int, bool, bool]:
     parser = argparse.ArgumentParser(
         description="Submit a BUY market order to Alpaca paper account."
     )
@@ -56,6 +61,11 @@ def _parse_args(argv: list[str]) -> tuple[str, int, bool]:
             "Alpaca accepts OPG only between 7:00pm and 9:28am EST."
         ),
     )
+    parser.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="Skip the confirmation prompt and submit the order immediately.",
+    )
     args = parser.parse_args(argv)
 
     symbol = args.symbol_opt or args.symbol
@@ -69,7 +79,57 @@ def _parse_args(argv: list[str]) -> tuple[str, int, bool]:
     symbol = symbol.strip().upper()
     if qty <= 0:
         raise ValueError(f"qty must be positive; got {qty}")
-    return symbol, qty, args.at_open
+    return symbol, qty, args.at_open, args.yes
+
+
+def _fetch_current_price(symbol: str) -> float | None:
+    """Best-effort latest price via the data_tools layer (Alpaca → yfinance).
+
+    Returns None if nothing works; caller can still choose to proceed.
+    """
+    try:
+        from mcp_server.tools.data_tools import get_current_quote
+    except Exception:
+        return None
+
+    try:
+        result = get_current_quote(symbol)
+    except Exception:
+        return None
+    if "error" in result or result.get("price") is None:
+        return None
+    try:
+        return float(result["price"])
+    except (TypeError, ValueError):
+        return None
+
+
+def _print_preview(
+    *, symbol: str, qty: int, tif: TimeInForce, price: float | None
+) -> None:
+    if price is not None:
+        total = price * qty
+        price_str = f"${price:,.2f}"
+        total_str = f"${total:,.2f}"
+    else:
+        price_str = "(unavailable)"
+        total_str = "(unknown)"
+
+    print()
+    print("Order Preview")
+    print("-" * 40)
+    print(f"  Symbol:         {symbol}")
+    print(f"  Side:           BUY")
+    print(f"  Quantity:       {qty}")
+    print(f"  Time in Force:  {tif.value}")
+    print(f"  Current Price:  {price_str}")
+    print(f"  Est. Total:     {total_str}")
+    print("-" * 40)
+
+
+def _confirm() -> bool:
+    answer = input("Submit this order? [y/N]: ").strip().lower()
+    return answer in {"y", "yes"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,8 +140,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {missing} is not set in the environment", file=sys.stderr)
         return 2
 
-    symbol, qty, at_open = _parse_args(argv if argv is not None else sys.argv[1:])
+    symbol, qty, at_open, skip_confirm = _parse_args(
+        argv if argv is not None else sys.argv[1:]
+    )
     tif = TimeInForce.OPG if at_open else TimeInForce.DAY
+
+    price = _fetch_current_price(symbol)
+    _print_preview(symbol=symbol, qty=qty, tif=tif, price=price)
+
+    if not skip_confirm and not _confirm():
+        print("Cancelled; no order submitted.")
+        return 0
 
     client = TradingClient(api_key, secret_key, paper=True)
     order = MarketOrderRequest(
